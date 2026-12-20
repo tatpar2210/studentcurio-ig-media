@@ -1,0 +1,19 @@
+Capacitor चार्ज कैसे होता है? चलो, देखते हैं!
+
+ये रहा circuit... ten volt की battery, ten kilo-ohm का resistor, और hundred microfarad का capacitor.
+
+Switch on करते ही current चलता है. Starting current है V by R... यानी one milliampere.
+
+शुरू में capacitor खाली है, तो voltage बहुत fast बढ़ता है.
+
+पर जैसे-जैसे charge जमा होता है, current कम होता जाता है... और charging slow हो जाती है.
+
+Time constant, tau, equals R into C. Ten kilo-ohm into hundred microfarad... यानी one second.
+
+One tau के बाद capacitor sixty-three percent charge हो जाता है... यानी six point three volt.
+
+और लगभग five tau में... almost fully charged!
+
+Formula याद रखो: V equals V-naught into, one minus e to the power minus t by RC.
+
+ऐसे और chapter-wise videos के लिए, follow करो StudentCurio!
