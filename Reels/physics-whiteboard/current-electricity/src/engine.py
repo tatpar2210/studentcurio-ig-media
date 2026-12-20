@@ -72,7 +72,7 @@ class Ctx:
 def pr(a, b): return ease((Ctx.t - a) / max(b - a, 1e-6))
 def lin(a, b): return clamp((Ctx.t - a) / max(b - a, 1e-6))
 
-def text(ctx, x, y, s, size, color, a, b, fam="Kalam", bold=True, align="left", alpha=1.0, pen=True):
+def text(ctx, x, y, s, size, color, a, b, fam="Kalam", bold=True, align="left", alpha=1.0, pen=True, pop=False):
     p = pr(a, b) if b > a else (1.0 if Ctx.t >= a else 0.0)
     if p <= 0: return 0
     runs = parse(s)
@@ -80,6 +80,10 @@ def text(ctx, x, y, s, size, color, a, b, fam="Kalam", bold=True, align="left", 
     if align == "center": x -= w / 2
     elif align == "right": x -= w
     ctx.save()
+    if pop and b < Ctx.t < b + 0.45:
+        k = 1 + 0.14 * math.sin(math.pi * (Ctx.t - b) / 0.45)
+        cx_, cy_ = x + w / 2, y - size * 0.3
+        ctx.translate(cx_, cy_); ctx.scale(k, k); ctx.translate(-cx_, -cy_)
     if p >= 1:
         ctx.set_source_rgba(*color, alpha)
         for t_, f, sz, dx, dy in pieces:
@@ -233,7 +237,17 @@ class Anchors:
 def frame(ctx, t_video, idx, scene, A, dur_orig):
     Ctx.t = t_video * SPEED; Tip.pos = None
     ctx.set_source_surface(BG); ctx.paint()
-    ctx.save(); ctx.translate(0, DY)
+    ctx.save()
+    keys = scene.cam(A) if hasattr(scene, "cam") else None
+    if keys:
+        to = Ctx.t; s_, cy = keys[-1][1], keys[-1][2]
+        for (a0, s0, y0), (b0, s1, y1) in zip(keys[:-1], keys[1:]):
+            if to <= b0:
+                e_ = ease((to - a0) / max(b0 - a0, 1e-6)) if to >= a0 else 0.0
+                s_ = s0 + (s1 - s0) * e_; cy = y0 + (y1 - y0) * e_; break
+        cy = clamp(cy, 960 / s_, H - 960 / s_)
+        ctx.translate(W / 2, H / 2); ctx.scale(s_, s_); ctx.translate(-540, -cy)
+    ctx.translate(0, DY)
     num, title = TOPICS[idx]
     a = pr(0, 0.4)
     if a > 0:
@@ -243,9 +257,10 @@ def frame(ctx, t_video, idx, scene, A, dur_orig):
     tsz = 92 if len(title) < 24 else 80
     text(ctx, 70, 250, title, tsz, INK, 0.05, 1.3, "Caveat", True)
     scene(ctx, A)
+    tipdev = ctx.user_to_device(*Tip.pos) if Tip.pos is not None else None
     ctx.restore()
-    if Tip.pos is not None:
-        marker(ctx, Tip.pos[0], Tip.pos[1] + DY)
+    if tipdev is not None:
+        marker(ctx, tipdev[0], tipdev[1])
     # end card
     e0 = dur_orig + 0.25
     e = pr(e0, e0 + 0.5)
@@ -279,3 +294,95 @@ def run(idx, scene, mode, args):
         for i in range(int(total * FPS)):
             frame(ctx, i / FPS, idx, scene, A, dur); sf.flush(); ff.stdin.write(bytes(sf.get_data()))
         ff.stdin.close(); sys.exit(ff.wait())
+
+
+# ---------------- live widgets ----------------
+def path_at(pts, d):
+    P, cum = wob(pts, 0)
+    d = d % cum[-1]
+    j = int(np.searchsorted(cum, d)); j = max(1, min(j, len(P) - 1))
+    f = (d - cum[j - 1]) / max(cum[j] - cum[j - 1], 1e-9)
+    return P[j - 1] + (P[j] - P[j - 1]) * f, cum[-1]
+
+def flow(c, pts, t0, speed, spacing=56, color=BLUE, r=7.5, alpha=0.9, t1=None, closed=True):
+    t = Ctx.t
+    if t < t0: return
+    a = alpha * pr(t0, t0 + 0.4) * (1 - (pr(t1, t1 + 0.4) if t1 else 0))
+    if a <= 0: return
+    P, cum = wob(pts, 0); L = cum[-1]
+    off = (t - t0) * speed
+    n = int(L // spacing) + 1
+    for k in range(n):
+        d = k * spacing + off
+        if not closed and (d % (L + spacing)) > L: continue
+        p_, _ = path_at(pts, d if closed else d % (L + spacing))
+        c.new_path(); c.arc(p_[0], p_[1], r, 0, 6.2832); c.set_source_rgba(*color, a); c.fill()
+
+def glow(c, x, y, rad, color, a):
+    if a <= 0: return
+    g = cairo.RadialGradient(x, y, 0, x, y, rad)
+    g.add_color_stop_rgba(0, *color, 0.75 * a); g.add_color_stop_rgba(1, *color, 0)
+    c.new_path(); c.arc(x, y, rad, 0, 6.2832); c.set_source(g); c.fill()
+
+def bulb(c, x, y, b, a=1.0, scale=1.0):
+    if a <= 0: return
+    c.save(); c.translate(x, y); c.scale(scale, scale)
+    glow(c, 0, 0, 120, (1.0, 0.82, 0.2), b * a)
+    c.new_path(); c.arc(0, 0, 44, 0, 6.2832)
+    c.set_source_rgba(1.0, 0.97, 0.75, (0.15 + 0.7 * b) * a); c.fill_preserve()
+    c.set_source_rgba(*INK, a); c.set_line_width(5); c.stroke()
+    fc = (0.35 + 0.65 * b, 0.35 + 0.35 * b, 0.35 - 0.2 * b)
+    c.new_path(); c.move_to(-16, 14); c.line_to(-10, -8); c.line_to(-4, 6); c.line_to(2, -8); c.line_to(8, 6); c.line_to(16, -8)
+    c.set_source_rgba(*fc, a); c.set_line_width(4); c.stroke()
+    c.new_path(); c.rectangle(-20, 42, 40, 26); c.set_source_rgba(0.45, 0.45, 0.5, a); c.fill()
+    c.restore()
+
+def meter(c, x, y, r, val, a=1.0, label="", color=INK):
+    """dial: val in [-1,1] -> needle -60..+60 deg from vertical"""
+    if a <= 0: return
+    c.save()
+    c.new_path(); c.arc(x, y, r, math.pi, 2 * math.pi); c.close_path()
+    c.set_source_rgba(1, 1, 1, 0.85 * a); c.fill_preserve(); c.set_source_rgba(*color, a); c.set_line_width(5); c.stroke()
+    for k in range(-3, 4):
+        ang = -math.pi / 2 + k * math.radians(20)
+        c.new_path(); c.move_to(x + math.cos(ang) * r * 0.78, y + math.sin(ang) * r * 0.78)
+        c.line_to(x + math.cos(ang) * r * 0.92, y + math.sin(ang) * r * 0.92)
+        c.set_line_width(3 if k else 5); c.stroke()
+    ang = -math.pi / 2 + clamp(val, -1, 1) * math.radians(60)
+    c.new_path(); c.move_to(x, y); c.line_to(x + math.cos(ang) * r * 0.85, y + math.sin(ang) * r * 0.85)
+    c.set_source_rgba(*RED, a); c.set_line_width(5); c.set_line_cap(cairo.LINE_CAP_ROUND); c.stroke()
+    c.new_path(); c.arc(x, y, 8, 0, 6.2832); c.set_source_rgba(*INK, a); c.fill()
+    c.restore()
+    if label: text(c, x, y + 46, label, 40, color, -1, -1, "Caveat", True, "center", a, pen=False)
+
+def readout(c, x, y, s, a=1.0, color=INK, size=40, bg=(1, 1, 1)):
+    if a <= 0: return
+    c.save(); c.set_font_size(size)
+    pieces, w = layout(c, parse(s), "Kalam", size, True)
+    pill(c, x - 16, y - size * 0.95, w + 32, size * 1.35, 12, bg, 0.92 * a)
+    c.new_path()
+    c.restore()
+    text(c, x, y, s, size, color, -1, -1, "Kalam", True, "left", a, pen=False)
+
+def ring(c, x, y, t0, color=RED, rmax=70, dur=0.7):
+    p = lin(t0, t0 + dur)
+    if p <= 0 or p >= 1: return
+    c.new_path(); c.arc(x, y, 12 + rmax * p, 0, 6.2832); c.set_source_rgba(*color, 1 - p); c.set_line_width(6); c.stroke()
+
+def tick(c, x, y, t0, color=GREEN, size=40):
+    stroke(c, [(x, y), (x + size * 0.35, y + size * 0.35), (x + size, y - size * 0.45)], t0, t0 + 0.35, color, 7, amp=0, pen=False)
+
+def cross(c, x, y, t0, color=RED, size=34):
+    stroke(c, [(x, y - size / 2), (x + size, y + size / 2)], t0, t0 + 0.2, color, 7, amp=0, pen=False)
+    stroke(c, [(x + size, y - size / 2), (x, y + size / 2)], t0 + 0.2, t0 + 0.4, color, 7, amp=0, pen=False)
+
+def thermo(c, x, y, h, level, a=1.0):
+    if a <= 0: return
+    c.save()
+    pill(c, x - 16, y - h, 32, h, 16, (1, 1, 1), 0.9 * a)
+    c.new_path(); c.arc(x, y + 14, 28, 0, 6.2832); c.set_source_rgba(*RED, a); c.fill()
+    lh = (h - 20) * clamp(level)
+    c.new_path(); c.rectangle(x - 7, y - lh, 14, lh + 4); c.set_source_rgba(*RED, a); c.fill()
+    c.new_path(); c.move_to(x - 16, y - h + 16); c.line_to(x - 16, y); c.arc_negative(x, y + 14, 28, math.radians(-125), math.radians(-55))
+    c.line_to(x + 16, y - h + 16); c.set_source_rgba(*INK, a); c.set_line_width(4); c.stroke()
+    c.restore()
